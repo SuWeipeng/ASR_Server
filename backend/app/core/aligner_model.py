@@ -1,7 +1,6 @@
 """
 Forced Aligner model manager - Handles word-level timestamp alignment
 """
-import torch
 from typing import List, Dict, Any, Optional
 from pathlib import Path
 from app.config import settings
@@ -61,6 +60,7 @@ class AlignerModelManager:
                 settings.FORCED_ALIGNER_PATH,
                 dtype=settings.get_torch_dtype(),
                 device_map=settings.DEVICE,
+                attn_implementation=settings.ATTN_IMPLEMENTATION,
             )
 
             logger.info("✅ Forced Aligner loaded successfully!")
@@ -180,7 +180,7 @@ class AlignerModelManager:
         if self._aligner_model is not None:
             del self._aligner_model
             self._aligner_model = None
-            torch.cuda.empty_cache()
+            settings.empty_cache()
             logger.info("Aligner unloaded from memory")
 
 

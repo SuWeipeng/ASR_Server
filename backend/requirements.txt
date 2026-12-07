@@ -9,6 +9,8 @@ aiofiles==24.1.0
 
 # Deep learning and audio processing
 torch>=2.0.0
+# Intel GPU (XPU) users should install the XPU build instead of the default
+# CUDA wheel, e.g.:  pip install torch --index-url https://download.pytorch.org/whl/xpu
 soundfile==0.12.1
 resampy>=0.4.3
 scipy>=1.10.0

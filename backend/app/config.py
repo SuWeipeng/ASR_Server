@@ -6,6 +6,49 @@ import os
 import torch
 
 
+def detect_device() -> str:
+    """
+    Detect the best available compute device.
+
+    Priority:
+      1. USE_CPU=true      -> "cpu" (explicit override, wins over everything)
+      2. DEVICE env var    -> used verbatim (e.g. "cuda:0", "xpu", "cpu")
+      3. CUDA available    -> "cuda:0"
+      4. Intel XPU available -> "xpu" (Intel Arc / Core Ultra iGPU & dGPU)
+      5. fallback          -> "cpu"
+
+    NOTE: device detection runs once at import time. Plugging in a different
+    GPU requires restarting the service (same caveat as the previous
+    CUDA-only behaviour).
+    """
+    if os.getenv("USE_CPU", "false").lower() == "true":
+        return "cpu"
+
+    forced = os.getenv("DEVICE", "").strip()
+    if forced:
+        return forced
+
+    if torch.cuda.is_available():
+        return "cuda:0"
+
+    # Intel GPU (Arc / Core Ultra) via PyTorch XPU backend.
+    # torch.xpu exists in torch >= 2.4 but is only usable when the torch
+    # build actually ships the XPU backend (the +xpu wheels).
+    try:
+        if hasattr(torch, "xpu") and torch.xpu.is_available():
+            return "xpu"
+    except Exception:
+        # A torch build without a working XPU runtime can raise here.
+        pass
+
+    return "cpu"
+
+
+def device_type(device: str) -> str:
+    """Return the generic device family for a device string ("cuda:0" -> "cuda")."""
+    return device.split(":", 1)[0]
+
+
 class Settings:
     """Application configuration class"""
 
@@ -25,10 +68,24 @@ class Settings:
 
     # Device configuration
     USE_CPU = os.getenv("USE_CPU", "false").lower() == "true"
-    DEVICE = "cpu" if USE_CPU else ("cuda:0" if torch.cuda.is_available() else "cpu")
+    DEVICE = detect_device()
 
     # Model inference parameters
-    DTYPE = os.getenv("DTYPE", "bfloat16")  # Options: "bfloat16", "float16", "float32"
+    # DTYPE: "bfloat16", "float16", "float32"
+    #
+    # Intel XPU caveat: bfloat16 support on the XPU backend is incomplete on
+    # many client GPUs (notably Meteor Lake / Arc Xe-LPG), where it either
+    # errors out or silently loses precision. float16 is the safe default
+    # there. CUDA keeps the historical bfloat16 default.
+    DTYPE = os.getenv("DTYPE") or ("float16" if device_type(DEVICE) == "xpu" else "bfloat16")
+
+    # Attention implementation.
+    # The XPU backend does not cover every SDPA kernel reliably, so we fall
+    # back to "eager" there (slower but numerically safe). CUDA keeps sdpa.
+    ATTN_IMPLEMENTATION = os.getenv(
+        "ATTN_IMPLEMENTATION"
+    ) or ("eager" if device_type(DEVICE) == "xpu" else "sdpa")
+
     MAX_INFERENCE_BATCH_SIZE = int(os.getenv("MAX_INFERENCE_BATCH_SIZE", "32"))
     MAX_NEW_TOKENS = int(os.getenv("MAX_NEW_TOKENS", "256"))
 
@@ -100,6 +157,24 @@ class Settings:
         }
         return dtype_map.get(cls.DTYPE, torch.bfloat16)
 
+    @staticmethod
+    def empty_cache():
+        """
+        Release cached device memory for the active device.
+
+        Handles cuda / xpu / cpu uniformly so callers don't need to branch
+        on the accelerator type. Safe to call when no accelerator is present.
+        """
+        dev = device_type(settings.DEVICE)
+        try:
+            if dev == "cuda":
+                torch.cuda.empty_cache()
+            elif dev == "xpu" and hasattr(torch, "xpu"):
+                torch.xpu.empty_cache()
+        except Exception:
+            # Never let cache cleanup break an unload path.
+            pass
+
     @classmethod
     def print_config(cls):
         """Print current configuration"""
@@ -111,6 +186,7 @@ class Settings:
         print(f"Forced Aligner Path: {cls.FORCED_ALIGNER_PATH}")
         print(f"Device: {cls.DEVICE}")
         print(f"Dtype: {cls.DTYPE}")
+        print(f"Attention Implementation: {cls.ATTN_IMPLEMENTATION}")
         print(f"Max Batch Size: {cls.MAX_INFERENCE_BATCH_SIZE}")
         print(f"Max New Tokens: {cls.MAX_NEW_TOKENS}")
         print(f"Host: {cls.HOST}")

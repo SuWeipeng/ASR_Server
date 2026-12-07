@@ -1,12 +1,10 @@
 """
 ASR model manager - Handles Qwen3-ASR model loading and inference
 """
-import torch
 from typing import Optional, Dict, Any, List
 from pathlib import Path
 from app.config import settings
 from app.utils.logger import logger
-
 
 class ASRModelManager:
     """
@@ -63,7 +61,7 @@ class ASRModelManager:
                 forced_aligner_kwargs = dict(
                     dtype=settings.get_torch_dtype(),
                     device_map=settings.DEVICE,
-                    attn_implementation="sdpa",
+                    attn_implementation=settings.ATTN_IMPLEMENTATION,
                 )
 
             # Load model
@@ -71,6 +69,7 @@ class ASRModelManager:
                 settings.ASR_MODEL_PATH,
                 dtype=settings.get_torch_dtype(),
                 device_map=settings.DEVICE,
+                attn_implementation=settings.ATTN_IMPLEMENTATION,
                 forced_aligner=forced_aligner,
                 forced_aligner_kwargs=forced_aligner_kwargs,
                 max_inference_batch_size=settings.MAX_INFERENCE_BATCH_SIZE,
@@ -181,7 +180,7 @@ class ASRModelManager:
         if self._model is not None:
             del self._model
             self._model = None
-            torch.cuda.empty_cache()
+            settings.empty_cache()
             logger.info("Model unloaded from memory")
 
 

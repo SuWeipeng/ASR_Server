@@ -463,6 +463,53 @@ D:\ASR_Server/
 - 设置 `USE_CPU=true`
 - 减小批次大小
 
+### Intel 核显 / Arc 显卡（XPU 后端）
+
+本项目支持通过 PyTorch **XPU** 后端跑在 Intel 核显/独显上（如 Core Ultra 185H 的 Arc Xe-LPG、
+Arc A/B 系列）。启动时会自动探测，探测顺序：
+
+```
+USE_CPU=true  >  DEVICE 环境变量  >  CUDA  >  XPU  >  CPU
+```
+
+**环境准备（Windows）**
+
+```bash
+# 1. 安装 XPU 版 torch（注意：不是 +cu130 那个 CUDA wheel）
+pip install torch --index-url https://download.pytorch.org/whl/xpu
+
+# 2. 安装/更新 Intel 显卡驱动（版本必须够新，否则 torch.xpu.is_available() 为 False）
+
+# 3. 验证
+python -c "import torch; print(torch.xpu.is_available()); print(torch.xpu.get_device_name(0))"
+```
+
+> 建议**新建 conda 环境**跑 XPU，不要覆盖已有的 CUDA 环境（两者 torch wheel 互斥）。
+> `start.bat` 固定激活 `qwen3-asr` 环境，换环境需同步改脚本。
+
+**常用环境变量**
+
+| 变量 | 说明 | 默认值 |
+|---|---|---|
+| `DEVICE` | 强制指定设备：`cpu` / `cuda:0` / `xpu` | 自动探测 |
+| `USE_CPU` | `true` 强制 CPU | `false` |
+| `DTYPE` | `bfloat16` / `float16` / `float32` | XPU 下 `float16`，其余 `bfloat16` |
+| `ATTN_IMPLEMENTATION` | `eager` / `sdpa` | XPU 下 `eager`，其余 `sdpa` |
+| `ASR_MODEL_SIZE` | `0.6B` / `1.7B` | `1.7B` |
+
+**XPU 下的两个自动降级**（在 `backend/app/config.py` 中实现）
+
+1. **dtype 降为 float16** —— XPU 后端在部分客户端 GPU（尤其 Meteor Lake）上 bfloat16 算子覆盖不全，
+   会报错或精度异常。
+2. **attention 降为 eager** —— XPU 的 SDPA 覆盖不全，`eager` 更稳但更慢。
+
+**性能预期**
+
+核显无独立显存，全部走共享内存，带宽受限。1.7B + 0.6B aligner 的组合在核显上可能比
+CPU 跑 0.6B 更慢，甚至因共享内存不足 OOM。**核显场景强烈建议 `ASR_MODEL_SIZE=0.6B`**。
+另外 demucs 人声分离在 XPU 下会自动回退 CPU（明显变慢），核显上建议直接不装 demucs。
+
+
 ### 模型加载失败
 - 检查模型路径是否正确
 - 确保模型文件完整

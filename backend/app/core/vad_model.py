@@ -105,7 +105,7 @@ class VADModelManager:
             del self._vad_utils
             self._vad_utils = None
 
-        torch.cuda.empty_cache()
+        settings.empty_cache()
         logger.info("VAD Model unloaded from memory")
 
 

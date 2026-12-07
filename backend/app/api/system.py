@@ -8,12 +8,55 @@ from app.services.asr_service import asr_service
 from app.services.alignment_service import alignment_service
 from app.utils import check_ffmpeg_available, ensure_directories, logger, check_demucs_available
 from app.models.schemas import SystemStatus, HealthCheckResponse
-from app.config import settings
+from app.config import settings, device_type
 
 router = APIRouter(prefix="/api/system", tags=["system"])
 
 # Track server start time
 _start_time = time.time()
+
+
+def _collect_accelerator_info():
+    """
+    Collect GPU/accelerator information for the active device.
+
+    Returns a dict with:
+      - available: bool
+      - name: str | None
+      - memory_used: float | None (GB)
+      - memory_total: float | None (GB)
+
+    Supports CUDA (NVIDIA) and XPU (Intel Arc / Core Ultra). For XPU the
+    memory numbers come from the same unified-memory pool the device uses,
+    so they reflect the device-visible portion of system memory.
+    """
+    info = {
+        "available": False,
+        "name": None,
+        "memory_used": None,
+        "memory_total": None,
+    }
+
+    dev = device_type(settings.DEVICE)
+
+    try:
+        if dev == "cuda" and torch.cuda.is_available():
+            info["available"] = True
+            info["name"] = torch.cuda.get_device_name(0)
+            info["memory_used"] = torch.cuda.memory_allocated(0) / (1024**3)
+            info["memory_total"] = torch.cuda.get_device_properties(0).total_memory / (1024**3)
+        elif dev == "xpu" and hasattr(torch, "xpu") and torch.xpu.is_available():
+            info["available"] = True
+            info["name"] = torch.xpu.get_device_name(0)
+            info["memory_used"] = torch.xpu.memory_allocated(0) / (1024**3)
+            props = torch.xpu.get_device_properties(0)
+            total = getattr(props, "total_memory", None)
+            if total:
+                info["memory_total"] = total / (1024**3)
+    except Exception as e:
+        logger.warning(f"Failed to collect accelerator info: {e}")
+
+    return info
 
 
 @router.get("/status", response_model=SystemStatus)
@@ -22,16 +65,8 @@ async def get_system_status():
     Get system status including GPU, model, and service availability
     """
     try:
-        # Check GPU
-        gpu_available = torch.cuda.is_available()
-        gpu_device_name = None
-        gpu_memory_used = None
-        gpu_memory_total = None
-
-        if gpu_available:
-            gpu_device_name = torch.cuda.get_device_name(0)
-            gpu_memory_used = torch.cuda.memory_allocated(0) / (1024**3)  # GB
-            gpu_memory_total = torch.cuda.get_device_properties(0).total_memory / (1024**3)  # GB
+        # Check GPU (CUDA / XPU)
+        accel = _collect_accelerator_info()
 
         # Check model status
         model_loaded = asr_service.check_model_ready()
@@ -45,10 +80,10 @@ async def get_system_status():
 
         return SystemStatus(
             status="ready" if model_loaded else "initializing",
-            gpu_available=gpu_available,
-            gpu_device_name=gpu_device_name,
-            gpu_memory_used=gpu_memory_used,
-            gpu_memory_total=gpu_memory_total,
+            gpu_available=accel["available"],
+            gpu_device_name=accel["name"],
+            gpu_memory_used=accel["memory_used"],
+            gpu_memory_total=accel["memory_total"],
             model_loaded=model_loaded,
             model_size=model_info.get("model_size"),
             model_device=model_info.get("device"),
@@ -131,7 +166,9 @@ async def get_system_config():
     return {
         "model_size": settings.ASR_MODEL_SIZE,
         "device": settings.DEVICE,
+        "device_type": device_type(settings.DEVICE),
         "dtype": settings.DTYPE,
+        "attn_implementation": settings.ATTN_IMPLEMENTATION,
         "max_batch_size": settings.MAX_INFERENCE_BATCH_SIZE,
         "max_new_tokens": settings.MAX_NEW_TOKENS,
         "host": settings.HOST,
