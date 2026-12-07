@@ -9,8 +9,14 @@ aiofiles==24.1.0
 
 # Deep learning and audio processing
 torch>=2.0.0
-# Intel GPU (XPU) users should install the XPU build instead of the default
-# CUDA wheel, e.g.:  pip install torch --index-url https://download.pytorch.org/whl/xpu
+# Intel GPU (XPU) users must install the XPU build instead of the default CUDA wheel:
+#   pip install torch==2.13.0+xpu torchaudio --index-url https://download.pytorch.org/whl/xpu
+# - pin 2.13.0: torch 2.14/2.15 在 Windows 上 torch.xpu.empty_cache() 会崩进程
+#   （pytorch#198522，2.16 修复）；本项目默认已不调用该函数
+# - torchaudio 需一起换成 xpu 版（demucs 依赖它，xpu 源里最新为 2.11.1+xpu）
+# - 显卡驱动需 >= 32.0.101.9175 且安装时勾选 LevelZeroSDK，
+#   否则 torch.xpu.is_available() 为 False
+# - start.ps1 / start.sh 检测到 XPU 版 torch 时会跳过 pip install，避免换回 CUDA 版
 soundfile==0.12.1
 resampy>=0.4.3
 scipy>=1.10.0

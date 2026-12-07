@@ -49,8 +49,17 @@ def _collect_accelerator_info():
             info["available"] = True
             info["name"] = torch.xpu.get_device_name(0)
             info["memory_used"] = torch.xpu.memory_allocated(0) / (1024**3)
-            props = torch.xpu.get_device_properties(0)
-            total = getattr(props, "total_memory", None)
+            # 核显没有独立显存：device properties 里的 total_memory 可能缺失、为 0，
+            # 或只报出一个很小的固定值，优先用驱动视角的 mem_get_info()。
+            total = None
+            if hasattr(torch.xpu, "mem_get_info"):
+                try:
+                    _, total = torch.xpu.mem_get_info(0)
+                except Exception:
+                    total = None
+            if not total:
+                props = torch.xpu.get_device_properties(0)
+                total = getattr(props, "total_memory", None)
             if total:
                 info["memory_total"] = total / (1024**3)
     except Exception as e:

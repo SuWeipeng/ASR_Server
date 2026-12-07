@@ -55,8 +55,16 @@ class Settings:
     # Project root directory
     BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
+    # Device configuration
+    USE_CPU = os.getenv("USE_CPU", "false").lower() == "true"
+    DEVICE = detect_device()
+
     # Model configuration - select via environment variable
-    ASR_MODEL_SIZE = os.getenv("ASR_MODEL_SIZE", "1.7B")  # Options: "0.6B" or "1.7B"
+    # 核显（XPU）走共享内存，1.7B 实测慢于实时（30s 音频约 45s），默认用 0.6B；
+    # 其余设备保持 1.7B。ASR_MODEL_SIZE 可随时覆盖。
+    ASR_MODEL_SIZE = os.getenv(
+        "ASR_MODEL_SIZE", "0.6B" if device_type(DEVICE) == "xpu" else "1.7B"
+    )  # Options: "0.6B" or "1.7B"
 
     # Dynamic model path selection based on configuration
     if ASR_MODEL_SIZE == "0.6B":
@@ -65,10 +73,6 @@ class Settings:
         ASR_MODEL_PATH = str(BASE_DIR / "models" / "Qwen3-ASR-1.7B")
 
     FORCED_ALIGNER_PATH = str(BASE_DIR / "models" / "Qwen3-ForcedAligner-0.6B")
-
-    # Device configuration
-    USE_CPU = os.getenv("USE_CPU", "false").lower() == "true"
-    DEVICE = detect_device()
 
     # Model inference parameters
     # DTYPE: "bfloat16", "float16", "float32"
@@ -80,13 +84,26 @@ class Settings:
     DTYPE = os.getenv("DTYPE") or ("float16" if device_type(DEVICE) == "xpu" else "bfloat16")
 
     # Attention implementation.
-    # The XPU backend does not cover every SDPA kernel reliably, so we fall
-    # back to "eager" there (slower but numerically safe). CUDA keeps sdpa.
+    # XPU defaults to "eager": measured on a 185H iGPU (Xe-LPG) with the 0.6B
+    # model, eager beat sdpa (30s audio: 17.3s vs 21.3s) with identical output.
+    # sdpa does work on XPU, so ATTN_IMPLEMENTATION can override this.
+    # CUDA keeps sdpa.
     ATTN_IMPLEMENTATION = os.getenv(
         "ATTN_IMPLEMENTATION"
     ) or ("eager" if device_type(DEVICE) == "xpu" else "sdpa")
 
-    MAX_INFERENCE_BATCH_SIZE = int(os.getenv("MAX_INFERENCE_BATCH_SIZE", "32"))
+    # XPU 显存释放开关。
+    # torch 2.14/2.15 在 Windows 上调用 torch.xpu.empty_cache() 会在
+    # ze_intel_gpu64.dll 里以 0xC0000005 直接崩掉整个进程（pytorch#198522，
+    # 2.16 已修复），没有 Python traceback，try/except 接不住，所以默认不调用。
+    # 确认 torch 版本安全（2.13 或 2.16+）后可设 XPU_EMPTY_CACHE=true 打开。
+    XPU_EMPTY_CACHE = os.getenv("XPU_EMPTY_CACHE", "false").lower() == "true"
+
+    # 推理批大小。XPU（尤其核显）走共享内存，激活峰值受系统内存带宽限制，
+    # 默认从 32 降到 8；需要时用 MAX_INFERENCE_BATCH_SIZE 覆盖。
+    MAX_INFERENCE_BATCH_SIZE = int(
+        os.getenv("MAX_INFERENCE_BATCH_SIZE", "8" if device_type(DEVICE) == "xpu" else "32")
+    )
     MAX_NEW_TOKENS = int(os.getenv("MAX_NEW_TOKENS", "256"))
 
     # Server configuration
@@ -149,13 +166,25 @@ class Settings:
 
     @classmethod
     def get_torch_dtype(cls):
-        """Get PyTorch dtype from string"""
+        """
+        Get PyTorch dtype from string
+
+        Raises ValueError on an unknown DTYPE rather than falling back to
+        bfloat16: on XPU (e.g. Meteor Lake iGPU) bfloat16 is exactly what must
+        not be silently selected, and a silent fallback would only surface
+        later as a driver error or degraded transcripts.
+        """
         dtype_map = {
             "bfloat16": torch.bfloat16,
             "float16": torch.float16,
             "float32": torch.float32,
         }
-        return dtype_map.get(cls.DTYPE, torch.bfloat16)
+        try:
+            return dtype_map[cls.DTYPE]
+        except KeyError:
+            raise ValueError(
+                f"未知的 DTYPE={cls.DTYPE!r}，可选值: {', '.join(dtype_map)}"
+            ) from None
 
     @staticmethod
     def empty_cache():
@@ -164,12 +193,16 @@ class Settings:
 
         Handles cuda / xpu / cpu uniformly so callers don't need to branch
         on the accelerator type. Safe to call when no accelerator is present.
+
+        XPU is opt-in via XPU_EMPTY_CACHE: torch 2.14/2.15 on Windows can kill
+        the process inside the Intel driver on empty_cache(), which no
+        Python-level guard can catch.
         """
         dev = device_type(settings.DEVICE)
         try:
             if dev == "cuda":
                 torch.cuda.empty_cache()
-            elif dev == "xpu" and hasattr(torch, "xpu"):
+            elif dev == "xpu" and hasattr(torch, "xpu") and settings.XPU_EMPTY_CACHE:
                 torch.xpu.empty_cache()
         except Exception:
             # Never let cache cleanup break an unload path.

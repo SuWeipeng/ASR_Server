@@ -1,5 +1,11 @@
 # ASR Practice Startup Script for PowerShell
 
+param(
+    # 强制重装后端依赖。默认：检测到 XPU 版 torch 时跳过 pip install，
+    # 避免 requirements 里未固定版本的 torch 被换回 PyPI 的 CUDA wheel。
+    [switch]$InstallDeps
+)
+
 Write-Host "====================================" -ForegroundColor Cyan
 Write-Host "ASR Practice - Startup Script" -ForegroundColor Cyan
 Write-Host "====================================" -ForegroundColor Cyan
@@ -32,12 +38,26 @@ try {
 Write-Host ""
 
 # Install backend dependencies
+# 检测到 XPU 版 torch 时默认跳过 pip install（原因见 param 注释）。
 Write-Host "[2/6] Installing backend dependencies..." -ForegroundColor Yellow
 Set-Location backend
-Write-Host "Installing Python packages..." -ForegroundColor Cyan
-pip install -r requirements.txt
+
+$xpuBuild = ""
+try {
+    $xpuBuild = python -c "import torch; print('xpu' if (getattr(torch.version, 'xpu', None) or '+xpu' in torch.__version__) else '')" 2>$null
+} catch {
+    $xpuBuild = ""
+}
+
+if ($InstallDeps -or -not $xpuBuild) {
+    Write-Host "Installing Python packages..." -ForegroundColor Cyan
+    pip install -r requirements.txt
+    Write-Host "[OK] Backend dependencies installed" -ForegroundColor Green
+} else {
+    Write-Host "[SKIP] 检测到 XPU 版 torch，跳过 pip install 以免换回 CUDA 版" -ForegroundColor Yellow
+    Write-Host "       强制重装依赖: .\start.ps1 -InstallDeps" -ForegroundColor Yellow
+}
 Set-Location ..
-Write-Host "[OK] Backend dependencies installed" -ForegroundColor Green
 Write-Host ""
 
 # Install frontend dependencies

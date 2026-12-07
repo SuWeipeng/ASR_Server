@@ -476,9 +476,12 @@ USE_CPU=true  >  DEVICE 环境变量  >  CUDA  >  XPU  >  CPU
 
 ```bash
 # 1. 安装 XPU 版 torch（注意：不是 +cu130 那个 CUDA wheel）
-pip install torch --index-url https://download.pytorch.org/whl/xpu
+#    pin 2.13.0：2.14/2.15 在 Windows 上 torch.xpu.empty_cache() 会崩进程
+#    （pytorch#198522，2.16 修复）；torchaudio 需一起换成 xpu 版（demucs 依赖它）
+pip install torch==2.13.0+xpu torchaudio --index-url https://download.pytorch.org/whl/xpu
 
-# 2. 安装/更新 Intel 显卡驱动（版本必须够新，否则 torch.xpu.is_available() 为 False）
+# 2. 安装/更新 Intel 显卡驱动：>= 32.0.101.9175 WHQL，安装时勾选 LevelZeroSDK
+#    （驱动太旧时 torch.xpu.is_available() 为 False）
 
 # 3. 验证
 python -c "import torch; print(torch.xpu.is_available()); print(torch.xpu.get_device_name(0))"
@@ -495,19 +498,32 @@ python -c "import torch; print(torch.xpu.is_available()); print(torch.xpu.get_de
 | `USE_CPU` | `true` 强制 CPU | `false` |
 | `DTYPE` | `bfloat16` / `float16` / `float32` | XPU 下 `float16`，其余 `bfloat16` |
 | `ATTN_IMPLEMENTATION` | `eager` / `sdpa` | XPU 下 `eager`，其余 `sdpa` |
-| `ASR_MODEL_SIZE` | `0.6B` / `1.7B` | `1.7B` |
+| `ASR_MODEL_SIZE` | `0.6B` / `1.7B` | XPU 下 `0.6B`，其余 `1.7B` |
 
-**XPU 下的两个自动降级**（在 `backend/app/config.py` 中实现）
+**XPU 下的自动降级**（在 `backend/app/config.py` 中实现）
 
 1. **dtype 降为 float16** —— XPU 后端在部分客户端 GPU（尤其 Meteor Lake）上 bfloat16 算子覆盖不全，
    会报错或精度异常。
-2. **attention 降为 eager** —— XPU 的 SDPA 覆盖不全，`eager` 更稳但更慢。
+2. **attention 降为 eager** —— 185H 核显（Xe-LPG）上实测 eager 反而比 sdpa 快
+   （0.6B、30s 音频：17.3s vs 21.3s，输出完全一致），所以默认 eager；sdpa 在 XPU 上可用，
+   可用 `ATTN_IMPLEMENTATION` 覆盖。
+3. **模型与批大小** —— `ASR_MODEL_SIZE` 默认 0.6B（1.7B 慢于实时），
+   `MAX_INFERENCE_BATCH_SIZE` 默认 8（核显共享内存，激活峰值受限）。
 
 **性能预期**
 
-核显无独立显存，全部走共享内存，带宽受限。1.7B + 0.6B aligner 的组合在核显上可能比
-CPU 跑 0.6B 更慢，甚至因共享内存不足 OOM。**核显场景强烈建议 `ASR_MODEL_SIZE=0.6B`**。
-另外 demucs 人声分离在 XPU 下会自动回退 CPU（明显变慢），核显上建议直接不装 demucs。
+实测（185H 核显，30s 音频，含词级时间戳，单次测量）：
+
+| 配置 | 推理耗时 | RTF |
+|---|---|---|
+| XPU 0.6B + eager（默认） | 17.3s | 0.58 |
+| XPU 0.6B + sdpa | 21.3s | 0.71 |
+| XPU 1.7B + eager | 45.6s | 1.52 |
+| CPU 0.6B + bfloat16 | 117.8s | 3.93 |
+
+核显无独立显存，全部走共享内存，带宽受限：1.7B 慢于实时，所以**XPU 下默认 `ASR_MODEL_SIZE=0.6B`**，
+其余设备仍是 1.7B，可用环境变量覆盖。0.6B 在核显上比 CPU 快约 6.8 倍。
+demucs 人声分离在 XPU 下会自动回退 CPU（明显变慢），核显上建议直接不装 demucs。
 
 
 ### 模型加载失败

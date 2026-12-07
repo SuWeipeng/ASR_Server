@@ -33,11 +33,18 @@ if [ ! -d "venv" ]; then
 fi
 
 source venv/bin/activate
-echo "安装 Python 包..."
-pip install -r requirements.txt -q
-cd ..
 
-echo "[✓] 后端依赖安装完成"
+# 检测到 XPU 版 torch 时跳过 pip install：requirements 里 torch 未固定版本，
+# 任何依赖触发升级都可能把 XPU wheel 换回 PyPI 的 CUDA 版。
+# 强制重装：./start.sh --install-deps
+if [ "$1" = "--install-deps" ] || [ -z "$(python -c "import torch; print('xpu' if (getattr(torch.version, 'xpu', None) or '+xpu' in torch.__version__) else '')" 2>/dev/null)" ]; then
+    echo "安装 Python 包..."
+    pip install -r requirements.txt -q
+    echo "[✓] 后端依赖安装完成"
+else
+    echo "[跳过] 检测到 XPU 版 torch，未执行 pip install（强制重装：./start.sh --install-deps）"
+fi
+cd ..
 echo ""
 
 # Install frontend dependencies

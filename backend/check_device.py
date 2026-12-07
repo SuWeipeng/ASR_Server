@@ -66,13 +66,20 @@ def main() -> int:
                 print(f"XPU device name    : {torch.xpu.get_device_name(0)}")
             except Exception as e:
                 print(f"XPU name error     : {e}")
+            # 核显没有独立显存：device properties 的 total_memory 可能缺失、为 0
+            # 或只报出一个很小的固定值，优先用驱动视角的 mem_get_info()。
             try:
-                props = torch.xpu.get_device_properties(0)
-                total = getattr(props, "total_memory", None)
-                if total:
-                    print(f"XPU memory total   : {total / (1024 ** 3):.2f} GB (共享内存)")
+                free, total = torch.xpu.mem_get_info(0)
+                print(f"XPU memory total   : {total / (1024 ** 3):.2f} GB (共享内存)")
+                print(f"XPU memory free    : {free / (1024 ** 3):.2f} GB")
             except Exception:
-                pass
+                try:
+                    props = torch.xpu.get_device_properties(0)
+                    total = getattr(props, "total_memory", None)
+                    if total:
+                        print(f"XPU memory total   : {total / (1024 ** 3):.2f} GB (共享内存)")
+                except Exception:
+                    pass
     else:
         print("XPU available      : False (当前 torch 构建不含 XPU 后端)")
         print("                    -> 需要安装 XPU 版 torch:")
@@ -91,6 +98,8 @@ def main() -> int:
     print(f"-> 设备类型         : {device_type(settings.DEVICE)}")
     print(f"-> dtype            : {settings.DTYPE}")
     print(f"-> attention        : {settings.ATTN_IMPLEMENTATION}")
+    print(f"-> batch size       : {settings.MAX_INFERENCE_BATCH_SIZE}")
+    print(f"-> xpu empty_cache  : {settings.XPU_EMPTY_CACHE}")
     print(f"-> 模型             : {settings.ASR_MODEL_SIZE}")
     print(f"-> 模型路径         : {settings.ASR_MODEL_PATH}")
     print(f"-> aligner 路径     : {settings.FORCED_ALIGNER_PATH}")
@@ -138,8 +147,11 @@ def main() -> int:
     _section("结论")
     if device_type(settings.DEVICE) == "xpu":
         print("[OK] XPU 配置可用，建议继续运行后端验证实际转写。")
-        print("     提醒: 核显共享内存紧张，建议 ASR_MODEL_SIZE=0.6B。")
-        print("           若出现 OOM，可改 DTYPE=float16 并调小 MAX_INFERENCE_BATCH_SIZE。")
+        print("     提醒: XPU 下已默认 ASR_MODEL_SIZE=0.6B（1.7B 在核显上慢于实时）；")
+        print("           需要更高精度可设 ASR_MODEL_SIZE=1.7B。")
+        print("           XPU 下已默认 DTYPE=float16、MAX_INFERENCE_BATCH_SIZE=8；")
+        print("           仍 OOM 时把 MAX_INFERENCE_BATCH_SIZE 继续调小（4 / 2）。")
+        print("           torch 2.14/2.15 在 Windows 上不要开 XPU_EMPTY_CACHE（会崩进程）。")
     elif device_type(settings.DEVICE) == "cuda":
         print("[OK] CUDA 配置可用。")
     else:
