@@ -1,0 +1,3 @@
+# Windows batch files must check out with CRLF; LF-only breaks cmd parsing
+*.bat text eol=crlf
+*.cmd text eol=crlf

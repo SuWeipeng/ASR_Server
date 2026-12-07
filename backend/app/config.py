@@ -117,6 +117,7 @@ class Settings:
         print(f"Port: {cls.PORT}")
         print(f"Upload Dir: {cls.UPLOAD_DIR}")
         print(f"Temp Dir: {cls.TEMP_DIR}")
+        print(f"Torch Home: {os.getenv('TORCH_HOME')}")
         print(f"VAD Enabled: {cls.VAD_ENABLED}")
         print(f"VAD Threshold Duration: {cls.VAD_THRESHOLD_DURATION}s")
         print("=" * 60)
@@ -124,6 +125,10 @@ class Settings:
 
 # Global settings instance
 settings = Settings()
+
+# torch.hub 缓存（silero VAD 等）固定在工程目录内，迁移时随工程一起复制。
+# 用环境变量而非 torch.hub.set_dir：demucs 等子进程只能通过环境变量继承；torch 在调用时才读取，无导入顺序要求
+os.environ.setdefault("TORCH_HOME", str(Settings.BASE_DIR / "models" / "torch_home"))
 
 if __name__ == "__main__":
     settings.print_config()

@@ -43,6 +43,8 @@
 5. **模型文件** - 下载以下模型到 `models/` 目录:
    - Qwen3-ASR-1.7B (或 0.6B)
    - Qwen3-ForcedAligner-0.6B
+   - `HTDemucs/`（可选，demucs 人声分离）
+   - `torch_home/hub/`（可选，silero VAD 的 torch.hub 缓存；`config.py` 把 `TORCH_HOME` 指到这里，缺失时首次加载会联网从 GitHub 拉取）
 
 ### 安装步骤
 
@@ -57,9 +59,8 @@ pip install -r requirements.txt
 
 # 3. (可选) 安装 demucs 启用人声分离
 pip install demucs
-# 下载 htdemucs 模型到本地目录（用于离线加载），例如：
-#   D:\adefossez\HTDemucs   （htdemucs.yaml + 955717e8.th 等）
-# 不下载也可以，首次分离时 demucs 会自动联网从 HuggingFace 下载
+# htdemucs 模型默认放在工程内 models/HTDemucs（htdemucs.yaml + 955717e8.th 等），离线加载
+# models/HTDemucs 不存在时会退回联网，首次分离时自动从 HuggingFace 下载
 
 # 4. 安装前端依赖
 cd ../frontend
@@ -250,7 +251,7 @@ flowchart TD
 ### 启用条件
 
 - 后端所在 Python 环境已安装 demucs：`pip install demucs`
-- 模型可用：在设置中填写**本地模型仓库路径**（如 `D:\adefossez\HTDemucs`，离线加载）；留空则首次分离时自动联网从 HuggingFace 下载
+- 模型可用：**本地模型仓库路径**默认 `models/HTDemucs`（相对工程根目录，离线加载；也可填绝对路径）；留空则首次分离时自动联网从 HuggingFace 下载
 - 服务启动日志会输出 demucs 检测结果；`GET /api/system/status` 的 `demucs_available` 字段标识可用性
 
 ### 两个独立设置（设置页 → 人声分离选项卡）
@@ -448,7 +449,7 @@ D:\ASR_Server/
 
 ### 人声分离失败 / 字幕回退原声
 - 查看后端日志中的 warning（含 demucs 子进程 stderr）
-- 检查设置里的**模型仓库路径**是否存在（如 `D:\adefossez\HTDemucs`）
+- 检查设置里的**模型仓库路径**是否存在（默认 `models/HTDemucs`，相对工程根目录）
 - 检查模型名是否正确（默认 `htdemucs`）
 - 显存不足时 demucs 会被 OOM 杀掉并回退，可换小显存时段使用或接受原声结果
 

@@ -1,6 +1,6 @@
 {
   "enabled": true,
   "model_name": "htdemucs",
-  "repo_path": "D:\\adefossez\\HTDemucs",
+  "repo_path": "models\\HTDemucs",
   "playback_use_vocals": false
 }

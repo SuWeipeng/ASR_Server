@@ -6,16 +6,35 @@ demucs 人声分离动态配置管理器
 import json
 import os
 from typing import Optional
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass, asdict, field
 from pathlib import Path
+from app.config import settings
 from app.utils.logger import logger
 
 
 # demucs 配置文件路径
 DEMUCS_CONFIG_FILE = Path(__file__).parent.parent.parent / "demucs_config.json"
 
-# 本地模型仓库默认路径（含 htdemucs 模型权重；留空则 demucs 联网从 HuggingFace 下载）
-DEFAULT_DEMUCS_REPO_PATH = r"D:\adefossez\HTDemucs"
+# 本地模型仓库默认路径，相对工程根目录（含 htdemucs 模型权重；留空则 demucs 联网从 HuggingFace 下载）
+DEFAULT_DEMUCS_REPO_PATH = "models/HTDemucs"
+
+
+def _resolve_repo_path(repo_path: str) -> str:
+    """相对路径按工程根目录解析为绝对路径，绝对路径原样返回。
+    demucs 以子进程运行，--repo 不能依赖当前工作目录，所以运行时一律持有绝对路径"""
+    if not repo_path:
+        return ""
+    return os.path.normpath(os.path.join(str(settings.BASE_DIR), repo_path))
+
+
+def _portable_repo_path(repo_path: str) -> str:
+    """持久化时工程目录内的路径存为相对路径，其他保持绝对路径（Windows 跨盘符无法取相对路径）"""
+    if not repo_path:
+        return ""
+    try:
+        return os.path.relpath(repo_path, str(settings.BASE_DIR))
+    except ValueError:
+        return repo_path
 
 
 @dataclass
@@ -23,7 +42,7 @@ class DemucsConfig:
     """demucs 配置数据类"""
     enabled: bool = False  # 生成字幕时是否启用人声分离
     model_name: str = "htdemucs"  # 模型名称
-    repo_path: str = DEFAULT_DEMUCS_REPO_PATH  # 本地模型仓库路径，留空则联网下载
+    repo_path: str = field(default_factory=lambda: _resolve_repo_path(DEFAULT_DEMUCS_REPO_PATH))  # 本地模型仓库绝对路径，留空则联网下载
     playback_use_vocals: bool = False  # 播放时是否使用人声音轨（不影响字幕生成）
 
     @classmethod
@@ -32,18 +51,22 @@ class DemucsConfig:
         return cls(
             enabled=False,
             model_name="htdemucs",
-            repo_path=DEFAULT_DEMUCS_REPO_PATH,
+            repo_path=_resolve_repo_path(DEFAULT_DEMUCS_REPO_PATH),
             playback_use_vocals=False,
         )
 
     def to_dict(self) -> dict:
         """转换为字典"""
-        return asdict(self)
+        data = asdict(self)
+        data["repo_path"] = _portable_repo_path(self.repo_path)
+        return data
 
     @classmethod
     def from_dict(cls, data: dict) -> 'DemucsConfig':
         """从字典创建配置"""
-        return cls(**data)
+        config = cls(**data)
+        config.repo_path = _resolve_repo_path(config.repo_path)
+        return config
 
 
 class DemucsConfigManager:
@@ -66,6 +89,8 @@ class DemucsConfigManager:
         """更新配置并返回新配置"""
         for key, value in kwargs.items():
             if hasattr(self._config, key):
+                if key == "repo_path":
+                    value = _resolve_repo_path(value)
                 setattr(self._config, key, value)
                 logger.info(f"Demucs config updated: {key} = {value}")
         # 保存到文件
